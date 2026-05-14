@@ -1,3 +1,4 @@
+mod barcelona_holidays;
 mod harvest;
 mod report;
 mod schedule;
@@ -33,6 +34,10 @@ struct Cli {
     /// Count Saturday and Sunday as workdays at `--hours-per-workday` each.
     #[arg(long)]
     include_weekends: bool,
+
+    /// Do not subtract [Ajuntament de Barcelona public holidays](https://ajuntament.barcelona.cat/calendarifestius/ca/) from expected hours (by default those dates are non-workdays).
+    #[arg(long)]
+    no_barcelona_holidays: bool,
 
     /// Harvest user id. Defaults to the authenticated user (`GET /v2/users/me`).
     #[arg(long)]
@@ -94,6 +99,7 @@ fn run() -> Result<()> {
     let schedule = Schedule {
         hours_per_workday: cli.hours_per_workday,
         include_weekends: cli.include_weekends,
+        exclude_barcelona_public_holidays: !cli.no_barcelona_holidays,
     };
 
     print_evolution_table(&days, &schedule, &recorded);

@@ -37,8 +37,8 @@ struct TimeEntriesPage {
     time_entries: Vec<TimeEntry>,
     #[serde(default)]
     total_pages: u32,
-    #[serde(default = "default_page")]
-    page: u32,
+    #[serde(default = "default_page", rename = "page")]
+    _page: u32,
 }
 
 fn default_page() -> u32 {
