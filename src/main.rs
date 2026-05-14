@@ -47,7 +47,11 @@ fn main() {
 }
 
 fn run() -> Result<()> {
-    dotenvy::dotenv().ok();
+    if let Err(e) = dotenvy::dotenv() {
+        if !e.not_found() {
+            eprintln!("warning: could not load `.env`: {e}");
+        }
+    }
     let cli = Cli::parse();
 
     if cli.hours_per_workday < 0.0 {
