@@ -1,0 +1,14 @@
+[package]
+name = "collita"
+version = "0.1.0"
+edition = "2021"
+description = "CLI: Harvest logged hours vs an expected work schedule"
+license = "MIT OR Apache-2.0"
+
+[dependencies]
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+clap = { version = "4", features = ["derive"] }
+dotenvy = "0.15"
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
