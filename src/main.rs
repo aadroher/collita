@@ -1,8 +1,10 @@
+mod bamboo_feed;
 mod barcelona_holidays;
 mod harvest;
 mod report;
 mod schedule;
 
+use std::collections::HashMap;
 use std::env;
 
 use anyhow::{bail, Context, Result};
@@ -38,6 +40,14 @@ struct Cli {
     /// Do not subtract [Ajuntament de Barcelona public holidays](https://ajuntament.barcelona.cat/calendarifestius/ca/) from expected hours (by default those dates are non-workdays).
     #[arg(long)]
     no_barcelona_holidays: bool,
+
+    /// BambooHR iCalendar feed URL (secret token in query string; do not commit). Uses `HARVEST_USER_AGENT` for the HTTP request.
+    #[arg(long, env = "BAMBOOHR_ICS_FEED_URL")]
+    bamboo_ics_feed_url: Option<String>,
+
+    /// Match this substring in each iCal `SUMMARY` (ASCII case-insensitive). If omitted, defaults to your Harvest `/users/me` display name when `--user-id` is not set.
+    #[arg(long, env = "BAMBOOHR_ICS_NAME_SUBSTRING")]
+    bamboo_name_substring: Option<String>,
 
     /// Harvest user id. Defaults to the authenticated user (`GET /v2/users/me`).
     #[arg(long)]
@@ -75,20 +85,25 @@ fn run() -> Result<()> {
 
     let client = HarvestClient::new(auth).context("Harvest client")?;
 
+    let me: Option<MeUser> = match cli.user_id {
+        None => Some(client.current_user().context("fetch /v2/users/me")?),
+        Some(_) => None,
+    };
+
     let user_id = match cli.user_id {
         Some(id) => {
             println!("Using Harvest user {id} (--user-id)");
             id
         }
         None => {
-            let me = client.current_user().context("fetch /v2/users/me")?;
+            let m = me.as_ref().unwrap();
             println!(
                 "Using Harvest user {} ({}) <{}>",
-                me.id,
-                format_name(&me),
-                me.email
+                m.id,
+                format_name(m),
+                m.email
             );
-            me.id
+            m.id
         }
     };
 
@@ -96,19 +111,58 @@ fn run() -> Result<()> {
         .time_entries_hours_by_day(user_id, from, to)
         .context("fetch time entries")?;
 
+    let bamboo_pto_hours_by_day = load_bamboo_pto(&cli, me.as_ref())?;
+
     let schedule = Schedule {
         hours_per_workday: cli.hours_per_workday,
         include_weekends: cli.include_weekends,
         exclude_barcelona_public_holidays: !cli.no_barcelona_holidays,
+        bamboo_pto_hours_by_day,
     };
 
-    print_evolution_table(&days, &schedule, &recorded);
+    print_evolution_table(
+        &days,
+        &schedule,
+        &recorded,
+        schedule.bamboo_pto_hours_by_day.as_ref(),
+    );
 
     Ok(())
 }
 
+fn load_bamboo_pto(cli: &Cli, me: Option<&MeUser>) -> Result<Option<HashMap<NaiveDate, f64>>> {
+    let Some(ref url) = cli.bamboo_ics_feed_url else {
+        return Ok(None);
+    };
+    if url.trim().is_empty() {
+        return Ok(None);
+    }
+
+    let name = cli
+        .bamboo_name_substring
+        .clone()
+        .or_else(|| env::var("BAMBOOHR_ICS_NAME_SUBSTRING").ok())
+        .or_else(|| me.map(format_name))
+        .filter(|s| !s.trim().is_empty());
+
+    let Some(name) = name else {
+        bail!(
+            "BambooHR feed URL is set: provide --bamboo-name-substring or BAMBOOHR_ICS_NAME_SUBSTRING \
+             (required when using --user-id, since your Harvest display name is not loaded)."
+        );
+    };
+
+    let ua = env_var("HARVEST_USER_AGENT")?;
+    let ical = bamboo_feed::fetch_ics(url, &ua).context("fetch BambooHR iCal feed")?;
+    let map = bamboo_feed::pto_hours_by_day(&ical, &name, cli.hours_per_workday)
+        .context("parse BambooHR iCal for PTO")?;
+    println!("Loaded BambooHR iCal PTO for SUMMARY matches {:?}", name);
+    Ok(Some(map))
+}
+
 fn parse_date(s: &str, label: &str) -> Result<NaiveDate> {
-    NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d").with_context(|| format!("{label}: expected YYYY-MM-DD, got {s:?}"))
+    NaiveDate::parse_from_str(s.trim(), "%Y-%m-%d")
+        .with_context(|| format!("{label}: expected YYYY-MM-DD, got {s:?}"))
 }
 
 fn env_var(name: &str) -> Result<String> {

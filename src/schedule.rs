@@ -1,5 +1,6 @@
 use anyhow::{bail, Context, Result};
 use chrono::{Datelike, NaiveDate, Weekday};
+use std::collections::HashMap;
 
 use crate::barcelona_holidays;
 
@@ -10,20 +11,36 @@ pub struct Schedule {
     pub hours_per_workday: f64,
     pub include_weekends: bool,
     pub exclude_barcelona_public_holidays: bool,
+    /// Hours of PTO from BambooHR iCal per calendar day (reduces expected hours on that day).
+    pub bamboo_pto_hours_by_day: Option<HashMap<NaiveDate, f64>>,
 }
 
 impl Schedule {
     pub fn expected_hours_on_day(&self, date: NaiveDate) -> f64 {
-        if self.exclude_barcelona_public_holidays && barcelona_holidays::is_public_holiday(date) {
-            return 0.0;
+        let mut base = if self.exclude_barcelona_public_holidays
+            && barcelona_holidays::is_public_holiday(date)
+        {
+            0.0
+        } else if self.include_weekends {
+            self.hours_per_workday
+        } else {
+            match date.weekday() {
+                Weekday::Sat | Weekday::Sun => 0.0,
+                _ => self.hours_per_workday,
+            }
+        };
+
+        let pto = self
+            .bamboo_pto_hours_by_day
+            .as_ref()
+            .and_then(|m| m.get(&date).copied())
+            .unwrap_or(0.0);
+
+        if base > 0.0 && pto > 0.0 {
+            base = (base - pto.min(base)).max(0.0);
         }
-        if self.include_weekends {
-            return self.hours_per_workday;
-        }
-        match date.weekday() {
-            Weekday::Sat | Weekday::Sun => 0.0,
-            _ => self.hours_per_workday,
-        }
+
+        base
     }
 
     /// Inclusive range `start`..=`end`. Returns calendar days in order.

@@ -20,9 +20,7 @@ static HOLIDAY_SET: OnceLock<HashSet<NaiveDate>> = OnceLock::new();
 
 /// Returns `true` if `date` is listed as a Barcelona labour public holiday.
 pub fn is_public_holiday(date: NaiveDate) -> bool {
-    HOLIDAY_SET
-        .get_or_init(parse_holiday_file)
-        .contains(&date)
+    HOLIDAY_SET.get_or_init(parse_holiday_file).contains(&date)
 }
 
 fn parse_holiday_file() -> HashSet<NaiveDate> {
