@@ -181,7 +181,14 @@ pub fn print_evolution_graph(
     println!("── expected (cyan)   ── recorded (yellow)");
 }
 
-/// Computes the (date, cum_expected, cum_recorded) series used by file exports.
+/// Computes the cumulative series used by file exports.
+///
+/// Each entry `(d, cum_e, cum_r)` is the cumulative total **as of the start
+/// of day `d`** (i.e. before any of day `d`'s hours are added). One trailing
+/// entry at `last + 1 day` carries the final post-last-day totals, so the
+/// line segment from `d` to `d + 1 day` represents the contribution of day
+/// `d` and visually sits in day `d`'s column — aligning with the background
+/// bands.
 fn cumulative_series(
     days: &[NaiveDate],
     schedule: &Schedule,
@@ -189,19 +196,23 @@ fn cumulative_series(
 ) -> Vec<(NaiveDate, f64, f64)> {
     let mut cum_e = 0.0_f64;
     let mut cum_r = 0.0_f64;
-    days.iter()
-        .map(|&d| {
-            cum_e += schedule.expected_hours_on_day(d);
-            cum_r += *recorded_by_day.get(&d).unwrap_or(&0.0);
-            (d, cum_e, cum_r)
-        })
-        .collect()
+    let mut out: Vec<(NaiveDate, f64, f64)> = Vec::with_capacity(days.len() + 1);
+    for &d in days {
+        out.push((d, cum_e, cum_r));
+        cum_e += schedule.expected_hours_on_day(d);
+        cum_r += *recorded_by_day.get(&d).unwrap_or(&0.0);
+    }
+    if let Some(&last) = days.last() {
+        out.push((last + Duration::days(1), cum_e, cum_r));
+    }
+    out
 }
 
 /// Draws the cumulative-hours chart onto a plotters drawing area.
 /// Used by both the SVG file export and the in-memory SVG that backs the PDF export.
 fn draw_evolution_chart<DB>(
     area: &DrawingArea<DB, plotters::coord::Shift>,
+    days: &[NaiveDate],
     series: &[(NaiveDate, f64, f64)],
     schedule: &Schedule,
 ) -> Result<()>
@@ -211,11 +222,13 @@ where
 {
     area.fill(&WHITE).map_err(|e| anyhow!("fill: {e}"))?;
 
-    let first = series.first().expect("non-empty series").0;
-    let last = series.last().expect("non-empty series").0;
-    // Pad the x-range by half a day on each side so endpoint columns aren't clipped.
+    let first = *days.first().expect("non-empty days");
+    let last = *days.last().expect("non-empty days");
+    // Pad the x-range by one day on each side. Note that the series itself
+    // already extends to `last + 1 day` (the trailing close-out point), so
+    // the right padding is measured from there.
     let x_from = first - Duration::days(1);
-    let x_to = last + Duration::days(1);
+    let x_to = last + Duration::days(2);
 
     let y_max = series
         .iter()
@@ -241,9 +254,9 @@ where
     // Background bands for non-working days. Drawn FIRST so the grid and lines
     // sit on top.
     let mut kinds_present: HashSet<NonWorkingKind> = HashSet::new();
-    let band_rects: Vec<Rectangle<(NaiveDate, f64)>> = series
+    let band_rects: Vec<Rectangle<(NaiveDate, f64)>> = days
         .iter()
-        .filter_map(|(d, _, _)| schedule.non_working_kind(*d).map(|k| (*d, k)))
+        .filter_map(|d| schedule.non_working_kind(*d).map(|k| (*d, k)))
         .map(|(d, kind)| {
             kinds_present.insert(kind);
             let start = d;
@@ -334,7 +347,7 @@ pub fn write_evolution_graph_svg(
     }
     let series = cumulative_series(days, schedule, recorded_by_day);
     let root = SVGBackend::new(path, (1200, 700)).into_drawing_area();
-    draw_evolution_chart(&root, &series, schedule)
+    draw_evolution_chart(&root, days, &series, schedule)
 }
 
 /// Writes the cumulative-hours line graph to `path` as PDF (via in-memory SVG).
@@ -352,7 +365,7 @@ pub fn write_evolution_graph_pdf(
     let mut svg_buf = String::new();
     {
         let root = SVGBackend::with_string(&mut svg_buf, (1200, 700)).into_drawing_area();
-        draw_evolution_chart(&root, &series, schedule)?;
+        draw_evolution_chart(&root, days, &series, schedule)?;
     }
 
     let usvg_options = svg2pdf::usvg::Options::default();
