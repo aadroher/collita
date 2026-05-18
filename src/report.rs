@@ -1,6 +1,9 @@
 use std::collections::HashMap;
+use std::path::Path;
 
-use chrono::NaiveDate;
+use anyhow::{anyhow, Context, Result};
+use chrono::{Duration, NaiveDate};
+use plotters::prelude::*;
 use textplots::{Chart, ColorPlot, Shape};
 
 use crate::schedule::Schedule;
@@ -140,4 +143,155 @@ pub fn print_evolution_graph(
         .display();
 
     println!("── expected (cyan)   ── recorded (yellow)");
+}
+
+/// Computes the (date, cum_expected, cum_recorded) series used by file exports.
+fn cumulative_series(
+    days: &[NaiveDate],
+    schedule: &Schedule,
+    recorded_by_day: &HashMap<NaiveDate, f64>,
+) -> Vec<(NaiveDate, f64, f64)> {
+    let mut cum_e = 0.0_f64;
+    let mut cum_r = 0.0_f64;
+    days.iter()
+        .map(|&d| {
+            cum_e += schedule.expected_hours_on_day(d);
+            cum_r += *recorded_by_day.get(&d).unwrap_or(&0.0);
+            (d, cum_e, cum_r)
+        })
+        .collect()
+}
+
+/// Draws the cumulative-hours chart onto a plotters drawing area.
+/// Used by both the SVG file export and the in-memory SVG that backs the PDF export.
+fn draw_evolution_chart<DB>(
+    area: &DrawingArea<DB, plotters::coord::Shift>,
+    series: &[(NaiveDate, f64, f64)],
+) -> Result<()>
+where
+    DB: DrawingBackend,
+    DB::ErrorType: 'static,
+{
+    area.fill(&WHITE).map_err(|e| anyhow!("fill: {e}"))?;
+
+    let first = series.first().expect("non-empty series").0;
+    let last = series.last().expect("non-empty series").0;
+    // Pad the x-range by a day on each side so endpoints aren't clipped against the axes.
+    let x_from = first - Duration::days(1);
+    let x_to = last + Duration::days(1);
+
+    let y_max = series
+        .iter()
+        .map(|(_, e, r)| e.max(*r))
+        .fold(0.0_f64, f64::max);
+    let y_top = if y_max <= 0.0 { 1.0 } else { y_max * 1.05 };
+
+    let mut chart = ChartBuilder::on(area)
+        .caption(
+            format!(
+                "Cumulative hours: expected vs recorded   {} → {}",
+                first.format("%Y-%m-%d"),
+                last.format("%Y-%m-%d"),
+            ),
+            ("sans-serif", 24),
+        )
+        .margin(20)
+        .x_label_area_size(50)
+        .y_label_area_size(60)
+        .build_cartesian_2d(x_from..x_to, 0.0_f64..y_top)
+        .map_err(|e| anyhow!("build chart: {e}"))?;
+
+    chart
+        .configure_mesh()
+        .x_desc("date")
+        .y_desc("hours")
+        .x_label_formatter(&|d| d.format("%Y-%m-%d").to_string())
+        .x_labels(10)
+        .y_labels(10)
+        .light_line_style(RGBColor(230, 230, 230))
+        .draw()
+        .map_err(|e| anyhow!("draw mesh: {e}"))?;
+
+    let expected_color = RGBColor(40, 90, 200); // blue
+    let recorded_color = RGBColor(200, 50, 50); // red
+
+    chart
+        .draw_series(LineSeries::new(
+            series.iter().map(|(d, e, _)| (*d, *e)),
+            expected_color.stroke_width(2),
+        ))
+        .map_err(|e| anyhow!("draw expected: {e}"))?
+        .label("expected")
+        .legend(move |(x, y)| {
+            PathElement::new(vec![(x, y), (x + 20, y)], expected_color.stroke_width(2))
+        });
+
+    chart
+        .draw_series(LineSeries::new(
+            series.iter().map(|(d, _, r)| (*d, *r)),
+            recorded_color.stroke_width(2),
+        ))
+        .map_err(|e| anyhow!("draw recorded: {e}"))?
+        .label("recorded")
+        .legend(move |(x, y)| {
+            PathElement::new(vec![(x, y), (x + 20, y)], recorded_color.stroke_width(2))
+        });
+
+    chart
+        .configure_series_labels()
+        .position(SeriesLabelPosition::UpperLeft)
+        .background_style(WHITE.mix(0.85))
+        .border_style(BLACK)
+        .draw()
+        .map_err(|e| anyhow!("draw legend: {e}"))?;
+
+    area.present().map_err(|e| anyhow!("present: {e}"))?;
+    Ok(())
+}
+
+/// Writes the cumulative-hours line graph to `path` as SVG.
+pub fn write_evolution_graph_svg(
+    days: &[NaiveDate],
+    schedule: &Schedule,
+    recorded_by_day: &HashMap<NaiveDate, f64>,
+    path: &Path,
+) -> Result<()> {
+    if days.len() < 2 {
+        return Err(anyhow!("need at least 2 days to render a graph"));
+    }
+    let series = cumulative_series(days, schedule, recorded_by_day);
+    let root = SVGBackend::new(path, (1200, 700)).into_drawing_area();
+    draw_evolution_chart(&root, &series)
+}
+
+/// Writes the cumulative-hours line graph to `path` as PDF (via in-memory SVG).
+pub fn write_evolution_graph_pdf(
+    days: &[NaiveDate],
+    schedule: &Schedule,
+    recorded_by_day: &HashMap<NaiveDate, f64>,
+    path: &Path,
+) -> Result<()> {
+    if days.len() < 2 {
+        return Err(anyhow!("need at least 2 days to render a graph"));
+    }
+    let series = cumulative_series(days, schedule, recorded_by_day);
+
+    let mut svg_buf = String::new();
+    {
+        let root = SVGBackend::with_string(&mut svg_buf, (1200, 700)).into_drawing_area();
+        draw_evolution_chart(&root, &series)?;
+    }
+
+    let usvg_options = svg2pdf::usvg::Options::default();
+    let tree = svg2pdf::usvg::Tree::from_str(&svg_buf, &usvg_options)
+        .map_err(|e| anyhow!("parse svg: {e}"))?;
+    let pdf_bytes = svg2pdf::to_pdf(
+        &tree,
+        svg2pdf::ConversionOptions::default(),
+        svg2pdf::PageOptions::default(),
+    )
+    .map_err(|e| anyhow!("svg2pdf: {e}"))?;
+
+    std::fs::write(path, pdf_bytes).context("write pdf file")?;
+    Ok(())
 }

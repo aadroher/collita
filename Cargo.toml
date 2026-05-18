@@ -8,6 +8,8 @@ license = "MIT OR Apache-2.0"
 [dependencies]
 anyhow = "1"
 chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+plotters = { version = "0.3", default-features = false, features = ["svg_backend", "line_series", "chrono"] }
+svg2pdf = "0.13"
 clap = { version = "4", features = ["derive", "env"] }
 dotenvy = "0.15"
 regex = "1"

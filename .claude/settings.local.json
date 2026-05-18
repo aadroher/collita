@@ -2,7 +2,9 @@
   "permissions": {
     "allow": [
       "Read(//Users/aadroher/.claude/**)",
-      "Bash(cargo build *)"
+      "Bash(cargo build *)",
+      "Bash(cargo run *)",
+      "Bash(cargo clippy *)"
     ]
   }
 }

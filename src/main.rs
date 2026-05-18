@@ -6,13 +6,17 @@ mod schedule;
 
 use std::collections::HashMap;
 use std::env;
+use std::path::PathBuf;
 
 use anyhow::{bail, Context, Result};
 use chrono::NaiveDate;
 use clap::Parser;
 
 use harvest::{HarvestAuth, HarvestClient, MeUser};
-use report::{print_evolution_graph, print_evolution_table};
+use report::{
+    print_evolution_graph, print_evolution_table, write_evolution_graph_pdf,
+    write_evolution_graph_svg,
+};
 use schedule::Schedule;
 
 #[derive(Parser, Debug)]
@@ -52,6 +56,14 @@ struct Cli {
     /// Harvest user id. Defaults to the authenticated user (`GET /v2/users/me`).
     #[arg(long)]
     user_id: Option<i64>,
+
+    /// Also write the cumulative-hours graph to this SVG file.
+    #[arg(long, value_name = "PATH")]
+    svg: Option<PathBuf>,
+
+    /// Also write the cumulative-hours graph to this PDF file.
+    #[arg(long, value_name = "PATH")]
+    pdf: Option<PathBuf>,
 }
 
 fn main() {
@@ -128,6 +140,17 @@ fn run() -> Result<()> {
     );
 
     print_evolution_graph(&days, &schedule, &recorded);
+
+    if let Some(path) = cli.svg.as_deref() {
+        write_evolution_graph_svg(&days, &schedule, &recorded, path)
+            .with_context(|| format!("writing SVG to {}", path.display()))?;
+        println!("wrote SVG: {}", path.display());
+    }
+    if let Some(path) = cli.pdf.as_deref() {
+        write_evolution_graph_pdf(&days, &schedule, &recorded, path)
+            .with_context(|| format!("writing PDF to {}", path.display()))?;
+        println!("wrote PDF: {}", path.display());
+    }
 
     Ok(())
 }
