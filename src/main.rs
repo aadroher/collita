@@ -12,7 +12,7 @@ use chrono::NaiveDate;
 use clap::Parser;
 
 use harvest::{HarvestAuth, HarvestClient, MeUser};
-use report::print_evolution_table;
+use report::{print_evolution_graph, print_evolution_table};
 use schedule::Schedule;
 
 #[derive(Parser, Debug)]
@@ -126,6 +126,8 @@ fn run() -> Result<()> {
         &recorded,
         schedule.bamboo_pto_hours_by_day.as_ref(),
     );
+
+    print_evolution_graph(&days, &schedule, &recorded);
 
     Ok(())
 }

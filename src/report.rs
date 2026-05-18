@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use chrono::NaiveDate;
+use textplots::{Chart, ColorPlot, Shape};
 
 use crate::schedule::Schedule;
 
@@ -94,4 +95,49 @@ pub fn print_evolution_table(
         fmt_hm(cum_recorded),
         fmt_hm_signed(total_gap),
     );
+}
+
+/// Prints a terminal line graph of cumulative expected vs cumulative
+/// recorded hours over the given date range. X axis is day index
+/// (0..N-1); the date range is shown in the caption.
+pub fn print_evolution_graph(
+    days: &[NaiveDate],
+    schedule: &Schedule,
+    recorded_by_day: &HashMap<NaiveDate, f64>,
+) {
+    if days.len() < 2 {
+        println!();
+        println!("(graph: need at least 2 days)");
+        return;
+    }
+
+    let mut cum_expected = 0.0_f64;
+    let mut cum_recorded = 0.0_f64;
+    let mut exp_pts: Vec<(f32, f32)> = Vec::with_capacity(days.len());
+    let mut rec_pts: Vec<(f32, f32)> = Vec::with_capacity(days.len());
+
+    for (i, &d) in days.iter().enumerate() {
+        cum_expected += schedule.expected_hours_on_day(d);
+        cum_recorded += *recorded_by_day.get(&d).unwrap_or(&0.0);
+        let x = i as f32;
+        exp_pts.push((x, cum_expected as f32));
+        rec_pts.push((x, cum_recorded as f32));
+    }
+
+    let x_max = (days.len() - 1) as f32;
+    let from = days.first().unwrap().format("%Y-%m-%d");
+    let to = days.last().unwrap().format("%Y-%m-%d");
+
+    let expected_color = rgb::RGB8 { r: 0, g: 200, b: 200 };   // cyan
+    let recorded_color = rgb::RGB8 { r: 230, g: 200, b: 0 };   // yellow
+
+    println!();
+    println!("Cumulative hours: expected vs recorded   {from} → {to}");
+
+    Chart::new(180, 180, 0.0, x_max)
+        .linecolorplot(&Shape::Lines(&exp_pts), expected_color)
+        .linecolorplot(&Shape::Lines(&rec_pts), recorded_color)
+        .display();
+
+    println!("── expected (cyan)   ── recorded (yellow)");
 }
