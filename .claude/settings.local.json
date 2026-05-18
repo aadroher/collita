@@ -1,7 +1,8 @@
 {
   "permissions": {
     "allow": [
-      "Read(//Users/aadroher/.claude/**)"
+      "Read(//Users/aadroher/.claude/**)",
+      "Bash(cargo build *)"
     ]
   }
 }
