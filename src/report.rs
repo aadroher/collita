@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 
 use anyhow::{anyhow, Context, Result};
@@ -6,7 +6,43 @@ use chrono::{Duration, NaiveDate};
 use plotters::prelude::*;
 use textplots::{Chart, ColorPlot, Shape};
 
-use crate::schedule::Schedule;
+use crate::bamboo_feed::LeaveBucket;
+use crate::schedule::{NonWorkingKind, Schedule};
+
+/// Background fill colour for a given non-working day kind. Alpha is kept
+/// low so the chart lines stay legible on top.
+fn kind_color(kind: NonWorkingKind) -> RGBAColor {
+    match kind {
+        NonWorkingKind::Weekend => RGBAColor(210, 210, 210, 0.55),
+        NonWorkingKind::Holiday => RGBAColor(170, 200, 250, 0.45),
+        NonWorkingKind::Pto(LeaveBucket::Annual) => RGBAColor(170, 230, 180, 0.50),
+        NonWorkingKind::Pto(LeaveBucket::Sick) => RGBAColor(255, 195, 170, 0.55),
+        NonWorkingKind::Pto(LeaveBucket::Compassionate) => RGBAColor(220, 195, 235, 0.55),
+        NonWorkingKind::Pto(LeaveBucket::Parental) => RGBAColor(255, 195, 220, 0.55),
+        NonWorkingKind::Pto(LeaveBucket::Other) => RGBAColor(230, 220, 175, 0.55),
+    }
+}
+
+fn kind_label(kind: NonWorkingKind) -> &'static str {
+    match kind {
+        NonWorkingKind::Weekend => "Weekend",
+        NonWorkingKind::Holiday => "Public holiday",
+        NonWorkingKind::Pto(b) => b.label(),
+    }
+}
+
+/// Stable display order for legend entries.
+fn kind_sort_key(kind: NonWorkingKind) -> u8 {
+    match kind {
+        NonWorkingKind::Weekend => 0,
+        NonWorkingKind::Holiday => 1,
+        NonWorkingKind::Pto(LeaveBucket::Annual) => 2,
+        NonWorkingKind::Pto(LeaveBucket::Sick) => 3,
+        NonWorkingKind::Pto(LeaveBucket::Compassionate) => 4,
+        NonWorkingKind::Pto(LeaveBucket::Parental) => 5,
+        NonWorkingKind::Pto(LeaveBucket::Other) => 6,
+    }
+}
 
 /// Formats a duration given in (possibly fractional) hours as `Hh MMm`.
 /// Rounds to the nearest minute. Preserves sign (`-1h 30m`).
@@ -167,6 +203,7 @@ fn cumulative_series(
 fn draw_evolution_chart<DB>(
     area: &DrawingArea<DB, plotters::coord::Shift>,
     series: &[(NaiveDate, f64, f64)],
+    schedule: &Schedule,
 ) -> Result<()>
 where
     DB: DrawingBackend,
@@ -176,7 +213,7 @@ where
 
     let first = series.first().expect("non-empty series").0;
     let last = series.last().expect("non-empty series").0;
-    // Pad the x-range by a day on each side so endpoints aren't clipped against the axes.
+    // Pad the x-range by half a day on each side so endpoint columns aren't clipped.
     let x_from = first - Duration::days(1);
     let x_to = last + Duration::days(1);
 
@@ -200,6 +237,26 @@ where
         .y_label_area_size(60)
         .build_cartesian_2d(x_from..x_to, 0.0_f64..y_top)
         .map_err(|e| anyhow!("build chart: {e}"))?;
+
+    // Background bands for non-working days. Drawn FIRST so the grid and lines
+    // sit on top.
+    let mut kinds_present: HashSet<NonWorkingKind> = HashSet::new();
+    let band_rects: Vec<Rectangle<(NaiveDate, f64)>> = series
+        .iter()
+        .filter_map(|(d, _, _)| schedule.non_working_kind(*d).map(|k| (*d, k)))
+        .map(|(d, kind)| {
+            kinds_present.insert(kind);
+            let start = d;
+            let end = d + Duration::days(1);
+            Rectangle::new(
+                [(start, 0.0_f64), (end, y_top)],
+                kind_color(kind).filled(),
+            )
+        })
+        .collect();
+    chart
+        .draw_series(band_rects)
+        .map_err(|e| anyhow!("draw bands: {e}"))?;
 
     chart
         .configure_mesh()
@@ -237,6 +294,22 @@ where
             PathElement::new(vec![(x, y), (x + 20, y)], recorded_color.stroke_width(2))
         });
 
+    // Add a legend entry for each non-working kind that actually appears in
+    // the chart. Each entry is registered via an empty series that carries
+    // only a coloured-rectangle legend marker.
+    let mut ordered: Vec<NonWorkingKind> = kinds_present.into_iter().collect();
+    ordered.sort_by_key(|k| kind_sort_key(*k));
+    for kind in ordered {
+        let color = kind_color(kind);
+        chart
+            .draw_series(std::iter::empty::<Rectangle<(NaiveDate, f64)>>())
+            .map_err(|e| anyhow!("draw legend marker: {e}"))?
+            .label(kind_label(kind))
+            .legend(move |(x, y)| {
+                Rectangle::new([(x, y - 6), (x + 18, y + 6)], color.filled())
+            });
+    }
+
     chart
         .configure_series_labels()
         .position(SeriesLabelPosition::UpperLeft)
@@ -261,7 +334,7 @@ pub fn write_evolution_graph_svg(
     }
     let series = cumulative_series(days, schedule, recorded_by_day);
     let root = SVGBackend::new(path, (1200, 700)).into_drawing_area();
-    draw_evolution_chart(&root, &series)
+    draw_evolution_chart(&root, &series, schedule)
 }
 
 /// Writes the cumulative-hours line graph to `path` as PDF (via in-memory SVG).
@@ -279,7 +352,7 @@ pub fn write_evolution_graph_pdf(
     let mut svg_buf = String::new();
     {
         let root = SVGBackend::with_string(&mut svg_buf, (1200, 700)).into_drawing_area();
-        draw_evolution_chart(&root, &series)?;
+        draw_evolution_chart(&root, &series, schedule)?;
     }
 
     let usvg_options = svg2pdf::usvg::Options::default();

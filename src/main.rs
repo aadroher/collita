@@ -12,6 +12,7 @@ use anyhow::{bail, Context, Result};
 use chrono::NaiveDate;
 use clap::Parser;
 
+use bamboo_feed::LeaveBucket;
 use harvest::{HarvestAuth, HarvestClient, MeUser};
 use report::{
     print_evolution_graph, print_evolution_table, write_evolution_graph_pdf,
@@ -123,13 +124,15 @@ fn run() -> Result<()> {
         .time_entries_hours_by_day(user_id, from, to)
         .context("fetch time entries")?;
 
-    let bamboo_pto_hours_by_day = load_bamboo_pto(&cli, me.as_ref())?;
+    let (bamboo_pto_hours_by_day, bamboo_pto_buckets_by_day) =
+        load_bamboo_pto(&cli, me.as_ref())?;
 
     let schedule = Schedule {
         hours_per_workday: cli.hours_per_workday,
         include_weekends: cli.include_weekends,
         exclude_barcelona_public_holidays: !cli.no_barcelona_holidays,
         bamboo_pto_hours_by_day,
+        bamboo_pto_buckets_by_day,
     };
 
     print_evolution_table(
@@ -155,12 +158,17 @@ fn run() -> Result<()> {
     Ok(())
 }
 
-fn load_bamboo_pto(cli: &Cli, me: Option<&MeUser>) -> Result<Option<HashMap<NaiveDate, f64>>> {
+type BambooPto = (
+    Option<HashMap<NaiveDate, f64>>,
+    Option<HashMap<NaiveDate, LeaveBucket>>,
+);
+
+fn load_bamboo_pto(cli: &Cli, me: Option<&MeUser>) -> Result<BambooPto> {
     let Some(ref url) = cli.bamboo_ics_feed_url else {
-        return Ok(None);
+        return Ok((None, None));
     };
     if url.trim().is_empty() {
-        return Ok(None);
+        return Ok((None, None));
     }
 
     let name = cli
@@ -179,10 +187,12 @@ fn load_bamboo_pto(cli: &Cli, me: Option<&MeUser>) -> Result<Option<HashMap<Naiv
 
     let ua = env_var("HARVEST_USER_AGENT")?;
     let ical = bamboo_feed::fetch_ics(url, &ua).context("fetch BambooHR iCal feed")?;
-    let map = bamboo_feed::pto_hours_by_day(&ical, &name, cli.hours_per_workday)
+    let hours = bamboo_feed::pto_hours_by_day(&ical, &name, cli.hours_per_workday)
         .context("parse BambooHR iCal for PTO")?;
+    let buckets = bamboo_feed::pto_buckets_by_day(&ical, &name, cli.hours_per_workday)
+        .context("parse BambooHR iCal for PTO buckets")?;
     println!("Loaded BambooHR iCal PTO for SUMMARY matches {:?}", name);
-    Ok(Some(map))
+    Ok((Some(hours), Some(buckets)))
 }
 
 fn parse_date(s: &str, label: &str) -> Result<NaiveDate> {

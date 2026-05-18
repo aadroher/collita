@@ -9,6 +9,64 @@ use anyhow::{anyhow, Context, Result};
 use chrono::NaiveDate;
 use regex::Regex;
 
+/// Categories the BambooHR leave SUMMARY text is bucketed into for visualisation.
+/// Mapping is substring-based on the parenthesised reason in the iCal SUMMARY
+/// (e.g. `"Test User (Vacation - 3 days)"`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum LeaveBucket {
+    Annual,
+    Sick,
+    Compassionate,
+    Parental,
+    Other,
+}
+
+impl LeaveBucket {
+    pub fn label(self) -> &'static str {
+        match self {
+            LeaveBucket::Annual => "Annual leave",
+            LeaveBucket::Sick => "Sick leave",
+            LeaveBucket::Compassionate => "Compassionate leave",
+            LeaveBucket::Parental => "Parental leave",
+            LeaveBucket::Other => "Other leave",
+        }
+    }
+}
+
+/// Extract the parenthesised reason (before the first `-`) and bucket it.
+/// Falls back to `OtherLeave` when no parentheses are present or no keyword matches.
+fn classify_leave(summary: &str) -> LeaveBucket {
+    let inner: &str = match (summary.find('('), summary.rfind(')')) {
+        (Some(a), Some(b)) if b > a + 1 => &summary[a + 1..b],
+        _ => summary,
+    };
+    let head = inner.split('-').next().unwrap_or(inner).to_ascii_lowercase();
+
+    if ["vacation", "annual", "holiday", "pto"]
+        .iter()
+        .any(|k| head.contains(k))
+    {
+        LeaveBucket::Annual
+    } else if ["sick", "accident", "medical", "illness"]
+        .iter()
+        .any(|k| head.contains(k))
+    {
+        LeaveBucket::Sick
+    } else if ["compassion", "bereavement", "funeral"]
+        .iter()
+        .any(|k| head.contains(k))
+    {
+        LeaveBucket::Compassionate
+    } else if ["maternity", "paternity", "parental", "newborn"]
+        .iter()
+        .any(|k| head.contains(k))
+    {
+        LeaveBucket::Parental
+    } else {
+        LeaveBucket::Other
+    }
+}
+
 /// Download the `.ics` document (plain text).
 pub fn fetch_ics(url: &str, user_agent: &str) -> Result<String> {
     let client = reqwest::blocking::Client::builder()
@@ -92,6 +150,79 @@ pub fn pto_hours_by_day(
     }
 
     Ok(per_day)
+}
+
+/// Like [`pto_hours_by_day`] but returns the *dominant* leave bucket per day
+/// (the bucket with the most accumulated hours that day). Days with no matching
+/// events are absent from the map.
+pub fn pto_buckets_by_day(
+    ical: &str,
+    name_substring: &str,
+    hours_per_workday: f64,
+) -> Result<HashMap<NaiveDate, LeaveBucket>> {
+    if name_substring.trim().is_empty() {
+        anyhow::bail!("BambooHR name substring must not be empty");
+    }
+    let needle = name_substring.trim().to_ascii_lowercase();
+    let unfolded = unfold_ical(ical);
+
+    // Per-day per-bucket accumulated hours; the bucket with the largest
+    // total for that day wins.
+    let mut per_day: HashMap<NaiveDate, HashMap<LeaveBucket, f64>> = HashMap::new();
+
+    for block in split_vevents(&unfolded) {
+        let Some(summary) = property_value(block, "SUMMARY") else {
+            continue;
+        };
+        if !summary.to_ascii_lowercase().contains(&needle) {
+            continue;
+        }
+        let bucket = classify_leave(&summary);
+        let description = property_value(block, "DESCRIPTION").unwrap_or_default();
+        let text_for_amount = format!("{summary} {description}");
+
+        let Ok(start) = property_date(block, "DTSTART") else {
+            continue;
+        };
+        let end_exclusive = match property_date(block, "DTEND") {
+            Ok(e) => e,
+            Err(_) => match start.succ_opt() {
+                Some(e) => e,
+                None => continue,
+            },
+        };
+        if end_exclusive <= start {
+            continue;
+        }
+
+        let span_days = (end_exclusive - start).num_days();
+        if span_days == 1 {
+            let hours =
+                parse_pto_hours(&text_for_amount, hours_per_workday).unwrap_or(hours_per_workday);
+            *per_day
+                .entry(start)
+                .or_default()
+                .entry(bucket)
+                .or_insert(0.0) += hours;
+        } else {
+            let mut d = start;
+            while d < end_exclusive {
+                *per_day.entry(d).or_default().entry(bucket).or_insert(0.0) += hours_per_workday;
+                d = d.succ_opt().ok_or_else(|| anyhow!("date overflow"))?;
+            }
+        }
+    }
+
+    let mut out = HashMap::with_capacity(per_day.len());
+    for (day, buckets) in per_day {
+        if let Some((&dominant, _)) = buckets
+            .iter()
+            .max_by(|a, b| a.1.partial_cmp(b.1).unwrap_or(std::cmp::Ordering::Equal))
+        {
+            out.insert(day, dominant);
+        }
+    }
+    Ok(out)
 }
 
 fn unfold_ical(raw: &str) -> String {

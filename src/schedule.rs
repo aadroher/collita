@@ -2,7 +2,17 @@ use anyhow::{bail, Context, Result};
 use chrono::{Datelike, NaiveDate, Weekday};
 use std::collections::HashMap;
 
+use crate::bamboo_feed::LeaveBucket;
 use crate::barcelona_holidays;
+
+/// Why a calendar day has zero expected hours. Resolved with priority
+/// `Weekend > Holiday > Pto`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum NonWorkingKind {
+    Weekend,
+    Holiday,
+    Pto(LeaveBucket),
+}
 
 /// Expected hours per calendar day: weekdays at `hours_per_workday`, weekends 0 unless `include_weekends`.
 /// When `exclude_barcelona_public_holidays` is set, dates listed in `data/barcelona_holidays.txt` count as 0 expected hours (same as a non-workday).
@@ -13,6 +23,8 @@ pub struct Schedule {
     pub exclude_barcelona_public_holidays: bool,
     /// Hours of PTO from BambooHR iCal per calendar day (reduces expected hours on that day).
     pub bamboo_pto_hours_by_day: Option<HashMap<NaiveDate, f64>>,
+    /// Dominant BambooHR leave bucket per calendar day, for visualisation only.
+    pub bamboo_pto_buckets_by_day: Option<HashMap<NaiveDate, LeaveBucket>>,
 }
 
 impl Schedule {
@@ -41,6 +53,30 @@ impl Schedule {
         }
 
         base
+    }
+
+    /// If `date` is a non-working day, returns the reason (priority
+    /// `Weekend > Holiday > Pto`). Working days return `None`.
+    pub fn non_working_kind(&self, date: NaiveDate) -> Option<NonWorkingKind> {
+        if self.expected_hours_on_day(date) > 0.0 {
+            return None;
+        }
+        if !self.include_weekends
+            && matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
+        {
+            return Some(NonWorkingKind::Weekend);
+        }
+        if self.exclude_barcelona_public_holidays && barcelona_holidays::is_public_holiday(date) {
+            return Some(NonWorkingKind::Holiday);
+        }
+        if let Some(b) = self
+            .bamboo_pto_buckets_by_day
+            .as_ref()
+            .and_then(|m| m.get(&date).copied())
+        {
+            return Some(NonWorkingKind::Pto(b));
+        }
+        None
     }
 
     /// Inclusive range `start`..=`end`. Returns calendar days in order.
