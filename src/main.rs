@@ -1,10 +1,9 @@
-mod bamboo_feed;
 mod barcelona_holidays;
 mod harvest;
+mod leave_requests;
 mod report;
 mod schedule;
 
-use std::collections::HashMap;
 use std::env;
 use std::path::PathBuf;
 
@@ -12,8 +11,8 @@ use anyhow::{bail, Context, Result};
 use chrono::NaiveDate;
 use clap::Parser;
 
-use bamboo_feed::LeaveBucket;
 use harvest::{HarvestAuth, HarvestClient, MeUser};
+use leave_requests::LeaveData;
 use report::{
     print_evolution_graph, print_evolution_table, write_evolution_graph_pdf,
     write_evolution_graph_svg,
@@ -46,13 +45,9 @@ struct Cli {
     #[arg(long)]
     no_barcelona_holidays: bool,
 
-    /// BambooHR iCalendar feed URL (secret token in query string; do not commit). Uses `HARVEST_USER_AGENT` for the HTTP request.
-    #[arg(long, env = "BAMBOOHR_ICS_FEED_URL")]
-    bamboo_ics_feed_url: Option<String>,
-
-    /// Match this substring in each iCal `SUMMARY` (ASCII case-insensitive). If omitted, defaults to your Harvest `/users/me` display name when `--user-id` is not set.
-    #[arg(long, env = "BAMBOOHR_ICS_NAME_SUBSTRING")]
-    bamboo_name_substring: Option<String>,
+    /// Path to the YAML log of leave requests. Approved entries reduce expected hours; pending entries are shown on the chart but don't reduce hours.
+    #[arg(long, value_name = "PATH", default_value = "data/leave_requests.yaml")]
+    leave_requests: PathBuf,
 
     /// Harvest user id. Defaults to the authenticated user (`GET /v2/users/me`).
     #[arg(long)]
@@ -124,22 +119,35 @@ fn run() -> Result<()> {
         .time_entries_hours_by_day(user_id, from, to)
         .context("fetch time entries")?;
 
-    let (bamboo_pto_hours_by_day, bamboo_pto_buckets_by_day) =
-        load_bamboo_pto(&cli, me.as_ref())?;
+    let leave = leave_requests::load_from_file(&cli.leave_requests, cli.hours_per_workday)
+        .with_context(|| format!("loading leave requests from {}", cli.leave_requests.display()))?;
+    println!(
+        "Loaded leave requests from {}: {} approved day(s), {} pending day(s)",
+        cli.leave_requests.display(),
+        leave.approved_hours_by_day.len(),
+        leave.pending_buckets_by_day.len(),
+    );
+
+    let LeaveData {
+        approved_hours_by_day,
+        approved_buckets_by_day,
+        pending_buckets_by_day,
+    } = leave;
 
     let schedule = Schedule {
         hours_per_workday: cli.hours_per_workday,
         include_weekends: cli.include_weekends,
         exclude_barcelona_public_holidays: !cli.no_barcelona_holidays,
-        bamboo_pto_hours_by_day,
-        bamboo_pto_buckets_by_day,
+        pto_hours_by_day: Some(approved_hours_by_day),
+        pto_buckets_by_day: Some(approved_buckets_by_day),
+        pending_pto_buckets_by_day: Some(pending_buckets_by_day),
     };
 
     print_evolution_table(
         &days,
         &schedule,
         &recorded,
-        schedule.bamboo_pto_hours_by_day.as_ref(),
+        schedule.pto_hours_by_day.as_ref(),
     );
 
     print_evolution_graph(&days, &schedule, &recorded);
@@ -156,48 +164,6 @@ fn run() -> Result<()> {
     }
 
     Ok(())
-}
-
-type BambooPto = (
-    Option<HashMap<NaiveDate, f64>>,
-    Option<HashMap<NaiveDate, LeaveBucket>>,
-);
-
-fn load_bamboo_pto(cli: &Cli, me: Option<&MeUser>) -> Result<BambooPto> {
-    let Some(ref url) = cli.bamboo_ics_feed_url else {
-        return Ok((None, None));
-    };
-    if url.trim().is_empty() {
-        return Ok((None, None));
-    }
-
-    let name = cli
-        .bamboo_name_substring
-        .clone()
-        .or_else(|| env::var("BAMBOOHR_ICS_NAME_SUBSTRING").ok())
-        .or_else(|| me.map(format_name))
-        .filter(|s| !s.trim().is_empty());
-
-    let Some(name) = name else {
-        bail!(
-            "BambooHR feed URL is set: provide --bamboo-name-substring or BAMBOOHR_ICS_NAME_SUBSTRING \
-             (required when using --user-id, since your Harvest display name is not loaded)."
-        );
-    };
-
-    let ua = env_var("HARVEST_USER_AGENT")?;
-    let cache_path = PathBuf::from("data/bamboo_feed.ics");
-    bamboo_feed::fetch_ics_to_file(url, &ua, &cache_path)
-        .with_context(|| format!("fetch BambooHR iCal feed to {}", cache_path.display()))?;
-    println!("Cached BambooHR iCal at {}", cache_path.display());
-    let ical = std::fs::read_to_string(&cache_path)
-        .with_context(|| format!("read cached BambooHR iCal from {}", cache_path.display()))?;
-    let hours = bamboo_feed::pto_hours_by_day(&ical, &name, cli.hours_per_workday)
-        .context("parse BambooHR iCal for PTO")?;
-    let buckets = bamboo_feed::pto_buckets_by_day(&ical, &name, cli.hours_per_workday)
-        .context("parse BambooHR iCal for PTO buckets")?;
-    println!("Loaded BambooHR iCal PTO for SUMMARY matches {:?}", name);
-    Ok((Some(hours), Some(buckets)))
 }
 
 fn parse_date(s: &str, label: &str) -> Result<NaiveDate> {

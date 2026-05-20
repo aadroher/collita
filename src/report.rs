@@ -6,12 +6,21 @@ use chrono::{Duration, NaiveDate};
 use plotters::prelude::*;
 use textplots::{Chart, ColorPlot, Shape};
 
-use crate::bamboo_feed::LeaveBucket;
+use crate::leave_requests::LeaveBucket;
 use crate::schedule::{NonWorkingKind, Schedule};
 
-/// Background fill colour for a given non-working day kind. Alpha is kept
+/// One painted band on the chart. Approved PTO and weekends/holidays come in
+/// via `NonWorkingKind`; pending PTO is rendered as a faded variant of the
+/// matching approved-bucket colour but does NOT reduce expected hours.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+enum BandKind {
+    NonWorking(NonWorkingKind),
+    Pending(LeaveBucket),
+}
+
+/// Background fill colour for an approved non-working day. Alpha is kept
 /// low so the chart lines stay legible on top.
-fn kind_color(kind: NonWorkingKind) -> RGBAColor {
+fn non_working_color(kind: NonWorkingKind) -> RGBAColor {
     match kind {
         NonWorkingKind::Weekend => RGBAColor(210, 210, 210, 0.55),
         NonWorkingKind::Holiday => RGBAColor(170, 200, 250, 0.45),
@@ -23,25 +32,54 @@ fn kind_color(kind: NonWorkingKind) -> RGBAColor {
     }
 }
 
-fn kind_label(kind: NonWorkingKind) -> &'static str {
-    match kind {
-        NonWorkingKind::Weekend => "Weekend",
-        NonWorkingKind::Holiday => "Public holiday",
-        NonWorkingKind::Pto(b) => b.label(),
+/// Faded version of the approved bucket colour, used to show pending requests.
+fn pending_color(bucket: LeaveBucket) -> RGBAColor {
+    let RGBAColor(r, g, b, _) = non_working_color(NonWorkingKind::Pto(bucket));
+    RGBAColor(r, g, b, 0.22)
+}
+
+fn band_color(band: BandKind) -> RGBAColor {
+    match band {
+        BandKind::NonWorking(k) => non_working_color(k),
+        BandKind::Pending(b) => pending_color(b),
+    }
+}
+
+fn band_label(band: BandKind) -> String {
+    match band {
+        BandKind::NonWorking(NonWorkingKind::Weekend) => "Weekend".to_string(),
+        BandKind::NonWorking(NonWorkingKind::Holiday) => "Public holiday".to_string(),
+        BandKind::NonWorking(NonWorkingKind::Pto(b)) => b.label().to_string(),
+        BandKind::Pending(b) => format!("{} (pending)", b.label()),
     }
 }
 
 /// Stable display order for legend entries.
-fn kind_sort_key(kind: NonWorkingKind) -> u8 {
-    match kind {
-        NonWorkingKind::Weekend => 0,
-        NonWorkingKind::Holiday => 1,
-        NonWorkingKind::Pto(LeaveBucket::Annual) => 2,
-        NonWorkingKind::Pto(LeaveBucket::Sick) => 3,
-        NonWorkingKind::Pto(LeaveBucket::Compassionate) => 4,
-        NonWorkingKind::Pto(LeaveBucket::Parental) => 5,
-        NonWorkingKind::Pto(LeaveBucket::Other) => 6,
+fn band_sort_key(band: BandKind) -> u8 {
+    match band {
+        BandKind::NonWorking(NonWorkingKind::Weekend) => 0,
+        BandKind::NonWorking(NonWorkingKind::Holiday) => 1,
+        BandKind::NonWorking(NonWorkingKind::Pto(LeaveBucket::Annual)) => 2,
+        BandKind::NonWorking(NonWorkingKind::Pto(LeaveBucket::Sick)) => 3,
+        BandKind::NonWorking(NonWorkingKind::Pto(LeaveBucket::Compassionate)) => 4,
+        BandKind::NonWorking(NonWorkingKind::Pto(LeaveBucket::Parental)) => 5,
+        BandKind::NonWorking(NonWorkingKind::Pto(LeaveBucket::Other)) => 6,
+        BandKind::Pending(LeaveBucket::Annual) => 7,
+        BandKind::Pending(LeaveBucket::Sick) => 8,
+        BandKind::Pending(LeaveBucket::Compassionate) => 9,
+        BandKind::Pending(LeaveBucket::Parental) => 10,
+        BandKind::Pending(LeaveBucket::Other) => 11,
     }
+}
+
+/// Resolve a single band kind per day. Non-working kinds win over pending —
+/// weekends/holidays stay visually obvious even when a pending request
+/// happens to fall on them.
+fn day_band(schedule: &Schedule, date: NaiveDate) -> Option<BandKind> {
+    if let Some(k) = schedule.non_working_kind(date) {
+        return Some(BandKind::NonWorking(k));
+    }
+    schedule.pending_pto_bucket(date).map(BandKind::Pending)
 }
 
 /// Formats a duration given in (possibly fractional) hours as `Hh MMm`.
@@ -69,12 +107,12 @@ pub fn print_evolution_table(
     days: &[NaiveDate],
     schedule: &Schedule,
     recorded_by_day: &HashMap<NaiveDate, f64>,
-    bamboo_pto_by_day: Option<&HashMap<NaiveDate, f64>>,
+    pto_by_day: Option<&HashMap<NaiveDate, f64>>,
 ) {
-    if bamboo_pto_by_day.is_some() {
+    if pto_by_day.is_some() {
         println!(
             "{:<12} {:>8} {:>9} {:>9} {:>11} {:>11} {:>11} {:>11}",
-            "date", "bamboo", "exp_day", "rec_day", "cum_exp", "cum_rec", "cum_gap", "day_gap",
+            "date", "pto", "exp_day", "rec_day", "cum_exp", "cum_rec", "cum_gap", "day_gap",
         );
         println!("{}", "-".repeat(95));
     } else {
@@ -96,8 +134,8 @@ pub fn print_evolution_table(
         let cum_gap = cum_recorded - cum_expected;
         let day_gap = rec_day - exp_day;
 
-        if let Some(bamboo) = bamboo_pto_by_day {
-            let b = *bamboo.get(&d).unwrap_or(&0.0);
+        if let Some(pto) = pto_by_day {
+            let b = *pto.get(&d).unwrap_or(&0.0);
             println!(
                 "{:<12} {:>8} {:>9} {:>9} {:>11} {:>11} {:>11} {:>11}",
                 d.format("%Y-%m-%d"),
@@ -123,7 +161,7 @@ pub fn print_evolution_table(
         }
     }
 
-    let sep_len = if bamboo_pto_by_day.is_some() { 95 } else { 85 };
+    let sep_len = if pto_by_day.is_some() { 95 } else { 85 };
     println!("{}", "-".repeat(sep_len));
     let total_gap = cum_recorded - cum_expected;
     println!(
@@ -251,19 +289,19 @@ where
         .build_cartesian_2d(x_from..x_to, 0.0_f64..y_top)
         .map_err(|e| anyhow!("build chart: {e}"))?;
 
-    // Background bands for non-working days. Drawn FIRST so the grid and lines
-    // sit on top.
-    let mut kinds_present: HashSet<NonWorkingKind> = HashSet::new();
+    // Background bands for non-working days AND pending PTO. Drawn FIRST so
+    // the grid and lines sit on top.
+    let mut bands_present: HashSet<BandKind> = HashSet::new();
     let band_rects: Vec<Rectangle<(NaiveDate, f64)>> = days
         .iter()
-        .filter_map(|d| schedule.non_working_kind(*d).map(|k| (*d, k)))
-        .map(|(d, kind)| {
-            kinds_present.insert(kind);
+        .filter_map(|d| day_band(schedule, *d).map(|b| (*d, b)))
+        .map(|(d, band)| {
+            bands_present.insert(band);
             let start = d;
             let end = d + Duration::days(1);
             Rectangle::new(
                 [(start, 0.0_f64), (end, y_top)],
-                kind_color(kind).filled(),
+                band_color(band).filled(),
             )
         })
         .collect();
@@ -307,17 +345,17 @@ where
             PathElement::new(vec![(x, y), (x + 20, y)], recorded_color.stroke_width(2))
         });
 
-    // Add a legend entry for each non-working kind that actually appears in
-    // the chart. Each entry is registered via an empty series that carries
-    // only a coloured-rectangle legend marker.
-    let mut ordered: Vec<NonWorkingKind> = kinds_present.into_iter().collect();
-    ordered.sort_by_key(|k| kind_sort_key(*k));
-    for kind in ordered {
-        let color = kind_color(kind);
+    // Add a legend entry for each band that actually appears in the chart.
+    // Each entry is registered via an empty series that carries only a
+    // coloured-rectangle legend marker.
+    let mut ordered: Vec<BandKind> = bands_present.into_iter().collect();
+    ordered.sort_by_key(|b| band_sort_key(*b));
+    for band in ordered {
+        let color = band_color(band);
         chart
             .draw_series(std::iter::empty::<Rectangle<(NaiveDate, f64)>>())
             .map_err(|e| anyhow!("draw legend marker: {e}"))?
-            .label(kind_label(kind))
+            .label(band_label(band))
             .legend(move |(x, y)| {
                 Rectangle::new([(x, y - 6), (x + 18, y + 6)], color.filled())
             });

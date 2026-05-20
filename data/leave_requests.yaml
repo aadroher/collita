@@ -1,0 +1,147 @@
+# BambooHR leave-request history for Armand Adroher Salvia.
+# Source: manual transcription from 3 screenshots taken 2026-05-20.
+# Cancelled requests are intentionally excluded.
+# Sorted ascending by leave start date.
+#
+# Truncated end dates in the screenshots were inferred from the stated
+# duration (working days) and have been written out in full.
+
+- requested_on: 2024-07-17
+  status: approved
+  type: vacation
+  days: 6
+  start: 2024-08-16
+  end: 2024-08-23
+
+- requested_on: 2024-10-28
+  status: approved
+  type: vacation
+  days: 3
+  start: 2024-12-23
+  end: 2024-12-31
+
+- requested_on: 2024-11-14
+  status: approved
+  type: vacation
+  days: 2
+  start: 2025-01-02
+  end: 2025-01-03
+
+- requested_on: 2025-01-09
+  status: approved
+  type: vacation
+  days: 3
+  start: 2025-02-14
+  end: 2025-02-18
+
+- requested_on: 2025-02-21
+  status: approved
+  type: sick
+  hours: 8
+  start: 2025-02-19
+  end: 2025-02-19
+
+- requested_on: 2025-04-01
+  status: approved
+  type: sick
+  hours: 8
+  start: 2025-04-01
+  end: 2025-04-01
+
+- requested_on: 2025-02-15
+  status: approved
+  type: vacation
+  days: 1
+  start: 2025-04-11
+  end: 2025-04-11
+
+- requested_on: 2025-03-02
+  status: approved
+  type: vacation
+  days: 1
+  start: 2025-04-17
+  end: 2025-04-17
+
+- requested_on: 2025-04-10
+  status: approved
+  type: vacation
+  days: 15
+  start: 2025-08-01
+  end: 2025-08-24
+
+- requested_on: 2025-04-10
+  status: approved
+  type: vacation
+  days: 1
+  start: 2025-08-29
+  end: 2025-08-29
+
+- requested_on: 2025-07-10
+  status: approved
+  type: vacation
+  days: 1
+  start: 2025-12-05
+  end: 2025-12-05
+
+- requested_on: 2025-11-02
+  status: approved
+  type: vacation
+  days: 1
+  start: 2025-12-15
+  end: 2025-12-15
+
+- requested_on: 2025-07-10
+  status: approved
+  type: vacation
+  days: 2
+  start: 2025-12-29
+  end: 2025-12-30
+
+- requested_on: 2025-11-25
+  status: approved
+  type: vacation
+  days: 2
+  start: 2026-01-02
+  end: 2026-01-05
+
+- requested_on: 2026-03-08
+  status: approved
+  type: vacation
+  days: 1
+  start: 2026-03-20
+  end: 2026-03-20
+
+- requested_on: 2026-01-26
+  status: approved
+  type: vacation
+  days: 1
+  start: 2026-04-02
+  end: 2026-04-02
+
+- requested_on: 2026-04-27
+  status: approved
+  type: accident_illness
+  days: 1
+  start: 2026-05-08
+  end: 2026-05-08
+
+- requested_on: 2026-03-03
+  status: approved
+  type: vacation
+  days: 1
+  start: 2026-07-31
+  end: 2026-07-31
+
+- requested_on: 2026-04-30
+  status: approved
+  type: vacation
+  days: 15
+  start: 2026-08-10
+  end: 2026-08-28
+
+- requested_on: 2026-04-30
+  status: pending
+  type: parental
+  days: 5
+  start: 2026-08-31
+  end: 2026-09-04

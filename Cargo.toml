@@ -7,13 +7,13 @@ license = "MIT OR Apache-2.0"
 
 [dependencies]
 anyhow = "1"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+chrono = { version = "0.4", default-features = false, features = ["clock", "std", "serde"] }
 plotters = { version = "0.3", default-features = false, features = ["svg_backend", "line_series", "chrono"] }
 svg2pdf = "0.13"
 clap = { version = "4", features = ["derive", "env"] }
 dotenvy = "0.15"
-regex = "1"
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
 serde = { version = "1", features = ["derive"] }
+serde_yml = "0.0.12"
 rgb = "0.8"
 textplots = "0.8"

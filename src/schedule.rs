@@ -2,8 +2,8 @@ use anyhow::{bail, Context, Result};
 use chrono::{Datelike, NaiveDate, Weekday};
 use std::collections::HashMap;
 
-use crate::bamboo_feed::LeaveBucket;
 use crate::barcelona_holidays;
+use crate::leave_requests::LeaveBucket;
 
 /// Why a calendar day has zero expected hours. Resolved with priority
 /// `Weekend > Holiday > Pto`.
@@ -21,10 +21,13 @@ pub struct Schedule {
     pub hours_per_workday: f64,
     pub include_weekends: bool,
     pub exclude_barcelona_public_holidays: bool,
-    /// Hours of PTO from BambooHR iCal per calendar day (reduces expected hours on that day).
-    pub bamboo_pto_hours_by_day: Option<HashMap<NaiveDate, f64>>,
-    /// Dominant BambooHR leave bucket per calendar day, for visualisation only.
-    pub bamboo_pto_buckets_by_day: Option<HashMap<NaiveDate, LeaveBucket>>,
+    /// Hours of approved PTO per calendar day (reduces expected hours on that day).
+    pub pto_hours_by_day: Option<HashMap<NaiveDate, f64>>,
+    /// Dominant approved leave bucket per calendar day, for visualisation only.
+    pub pto_buckets_by_day: Option<HashMap<NaiveDate, LeaveBucket>>,
+    /// Dominant pending leave bucket per calendar day. Pending requests do
+    /// NOT reduce expected hours; they only paint a band on the chart.
+    pub pending_pto_buckets_by_day: Option<HashMap<NaiveDate, LeaveBucket>>,
 }
 
 impl Schedule {
@@ -43,7 +46,7 @@ impl Schedule {
         };
 
         let pto = self
-            .bamboo_pto_hours_by_day
+            .pto_hours_by_day
             .as_ref()
             .and_then(|m| m.get(&date).copied())
             .unwrap_or(0.0);
@@ -70,13 +73,22 @@ impl Schedule {
             return Some(NonWorkingKind::Holiday);
         }
         if let Some(b) = self
-            .bamboo_pto_buckets_by_day
+            .pto_buckets_by_day
             .as_ref()
             .and_then(|m| m.get(&date).copied())
         {
             return Some(NonWorkingKind::Pto(b));
         }
         None
+    }
+
+    /// Returns the pending leave bucket for `date`, if any. Pending days are
+    /// still working days, so this is independent from `non_working_kind` and
+    /// is consulted separately by the chart for overlay colouring.
+    pub fn pending_pto_bucket(&self, date: NaiveDate) -> Option<LeaveBucket> {
+        self.pending_pto_buckets_by_day
+            .as_ref()
+            .and_then(|m| m.get(&date).copied())
     }
 
     /// Inclusive range `start`..=`end`. Returns calendar days in order.

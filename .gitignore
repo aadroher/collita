@@ -1,6 +1,5 @@
 /target
 **/*.rs.bk
 .env
-/data/bamboo_feed.ics
 *.svg
 *.pdf
