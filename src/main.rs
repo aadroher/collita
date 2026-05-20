@@ -186,7 +186,12 @@ fn load_bamboo_pto(cli: &Cli, me: Option<&MeUser>) -> Result<BambooPto> {
     };
 
     let ua = env_var("HARVEST_USER_AGENT")?;
-    let ical = bamboo_feed::fetch_ics(url, &ua).context("fetch BambooHR iCal feed")?;
+    let cache_path = PathBuf::from("data/bamboo_feed.ics");
+    bamboo_feed::fetch_ics_to_file(url, &ua, &cache_path)
+        .with_context(|| format!("fetch BambooHR iCal feed to {}", cache_path.display()))?;
+    println!("Cached BambooHR iCal at {}", cache_path.display());
+    let ical = std::fs::read_to_string(&cache_path)
+        .with_context(|| format!("read cached BambooHR iCal from {}", cache_path.display()))?;
     let hours = bamboo_feed::pto_hours_by_day(&ical, &name, cli.hours_per_workday)
         .context("parse BambooHR iCal for PTO")?;
     let buckets = bamboo_feed::pto_buckets_by_day(&ical, &name, cli.hours_per_workday)

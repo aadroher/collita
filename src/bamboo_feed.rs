@@ -3,6 +3,7 @@
 //! The feed URL is a secret capability link; keep it in `.env` and never commit it.
 
 use std::collections::HashMap;
+use std::path::Path;
 use std::time::Duration;
 
 use anyhow::{anyhow, Context, Result};
@@ -83,6 +84,19 @@ pub fn fetch_ics(url: &str, user_agent: &str) -> Result<String> {
         .text()
         .context("read BambooHR feed body")?;
     Ok(text)
+}
+
+/// Download the `.ics` document and write it to `path`, creating parent directories as needed.
+pub fn fetch_ics_to_file(url: &str, user_agent: &str, path: &Path) -> Result<()> {
+    let text = fetch_ics(url, user_agent)?;
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)
+                .with_context(|| format!("create directory {}", parent.display()))?;
+        }
+    }
+    std::fs::write(path, text).with_context(|| format!("write iCal to {}", path.display()))?;
+    Ok(())
 }
 
 /// For each calendar day, total hours of PTO taken from feed events whose `SUMMARY` contains
